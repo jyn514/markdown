@@ -34,9 +34,29 @@
                                 HtmlInline
                                 Image
                                 HtmlBlock SourceSpan)
-           (org.commonmark.parser Parser IncludeSourceSpans Parser$Builder)))
+           (org.commonmark.parser Parser IncludeSourceSpans Parser$Builder InlineParserContext)
+           (org.commonmark.parser.beta LinkInfo LinkProcessor LinkResult Scanner)))
 
 (set! *warn-on-reflection* true)
+
+(defn- reference-link-processor []
+  (reify LinkProcessor
+    (^LinkResult process [_ ^LinkInfo info ^Scanner scanner ^InlineParserContext inline-context]
+      (let [marker (.marker info)]
+        (if (or (.destination info)
+                (and marker (= "!" (.getLiteral ^Text marker))))
+          (LinkResult/none)
+          (let [explicit-label (.label info)
+                label (if (seq explicit-label) explicit-label (.text info))
+                ^LinkReferenceDefinition definition
+                (.getDefinition inline-context LinkReferenceDefinition label)]
+            (if definition
+              (LinkResult/wrapTextIn
+               (t/->ReferenceLink (.getDestination definition)
+                                  (.getTitle definition)
+                                  (Escaping/normalizeLabelContent (.getLabel definition)))
+               (.position scanner))
+              (LinkResult/none))))))))
 
 (comment
   (parse "* this is inline $\\phi$ math
@@ -59,6 +79,8 @@
                                (build))))))]
      (when (get-in ctx [:opts :source-spans?])
        (.includeSourceSpans builder IncludeSourceSpans/BLOCKS_AND_INLINES))
+     (when (get-in ctx [:opts :link-definitions?])
+       (.linkProcessor builder (reference-link-processor)))
      (.build builder))))
 
 (defn- source-span->data [^SourceSpan span]
@@ -156,10 +178,15 @@
 
 (defmethod open-node Link [ctx ^Link node]
   (u/update-current-loc ctx (fn [loc]
-                              (u/zopen-node loc (project ctx node {:type :link
+                              (u/zopen-node
+                               loc
+                               (project ctx node
+                                        (cond-> {:type :link
                                                  :attrs (cond-> {:href (.getDestination node)}
                                                           (.getTitle node)
-                                                          (assoc :title (.getTitle node)))})))))
+                                                          (assoc :title (.getTitle node)))}
+                                          (instance? nextjournal.markdown.impl.types.ReferenceLink node)
+                                          (assoc :reference-label (t/referenceLabel node))))))))
 
 (defmethod open-node IndentedCodeBlock [ctx ^IndentedCodeBlock node]
   (u/update-current-loc ctx (fn [loc]

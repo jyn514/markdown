@@ -89,6 +89,49 @@ $$\\int_a^bf(t)dt$$
          (catch cljs.core/ExceptionInfo e
            (is (= {:option :link-definitions? :platform :cljs} (ex-data e))))))))
 
+#?(:clj
+   (deftest reference-link-labels-test
+     (testing "full, collapsed, shortcut, and forward references use the canonical definition label"
+       (let [nodes (-> (md/parse {:link-definitions? true}
+                                 "[Full][  foo   bar ] [collapsed][] [shortcut]\n\n[foo bar]: /one\n[collapsed]: /two\n[shortcut]: /three")
+                       :content first :content)
+             links (filterv #(= :link (:type %)) nodes)]
+         (is (= ["FOO BAR" "COLLAPSED" "SHORTCUT"] (mapv :reference-label links)))
+         (is (= ["/one" "/two" "/three"] (mapv #(get-in % [:attrs :href]) links)))))
+     (testing "ordinary link kinds, images, and unresolved references remain unannotated"
+       (let [doc (md/parse {:link-definitions? true}
+                           "[inline](/same) <https://example.com> ![image][ref] [missing]\n\n[ref]: /same")
+             paragraph (-> doc :content first :content)
+             links (filterv #(= :link (:type %)) paragraph)
+             image (first (filter #(= :image (:type %)) paragraph))]
+         (is (= 2 (count links)))
+         (is (every? #(not (contains? % :reference-label)) links))
+         (is (not (contains? image :reference-label)))
+         (is (= " [missing]" (:text (last paragraph))))))
+     (testing "the default AST remains unchanged"
+       (is (not (contains? (-> (md/parse "[use][ref]\n\n[ref]: /target")
+                               :content first :content first)
+                          :reference-label))))
+     (testing "duplicates retain source order while CommonMark resolves to the first definition"
+       (let [content (:content (md/parse {:link-definitions? true}
+                                        "[use][dup]\n\n[dup]: /first\n[dup]: /second"))]
+         (is (= "/first" (-> content first :content first :attrs :href)))
+         (is (= ["/first" "/second"]
+                (mapv #(get-in % [:attrs :href]) (rest content))))))
+     (testing "reference links retain their complete use-site spans"
+       (let [[link definition]
+             (:content (md/parse {:link-definitions? true :source-spans? true}
+                                 "[use][ref]\n\n[ref]: /target"))]
+         (is (= [{:line 0 :column 0 :index 0 :length 10}]
+                (-> link :content first :source-spans)))
+         (is (= [{:line 2 :column 0 :index 12 :length 14}]
+                (:source-spans definition)))))
+     (testing "parse* retains definitions without resolving references across inputs"
+       (let [doc (-> (md/parse* {:opts {:link-definitions? true}} "[first]: /target")
+                     (md/parse* "[use][first]"))]
+         (is (= :link-definition (-> doc :content first :type)))
+         (is (= "[use][first]" (-> doc :content second :content first :text)))))))
+
 (deftest autolinks
   (is (match? {:type :doc
                :content [{:type :paragraph
