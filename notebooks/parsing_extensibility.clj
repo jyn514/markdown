@@ -120,6 +120,28 @@ and adds a flag to its text.
 
 (clerk/md data)
 
+;; ## Source spans and tokenizer provenance
+;;
+;; On the JVM, `{:source-spans? true}` attaches CommonMark source segments to parsed nodes. When a tokenizer splits one parsed text node,
+;; every prefix, match, and suffix shares that text node's complete span vector with `:inherited? true`. Tokenizer match offsets describe
+;; decoded text and are not authored-source coordinates. The simple `:handler` API attaches inherited spans automatically.
+;;
+;; An advanced `:doc-handler` receives inherited `:source-spans` in its descriptor. Editing attributes on an existing zipper node preserves
+;; that node's current provenance without further work:
+(def preserve-provenance-tokenizer
+  {:regex #"META"
+   :doc-handler (fn [doc _descriptor]
+                  (z/edit doc assoc-in [:attrs :tokenized?] true))})
+;;
+;; A handler that creates authored semantic content must attach the supplied spans to each new node:
+(def inherited-node-tokenizer
+  {:regex #"NODE"
+   :doc-handler (fn [doc {:keys [source-spans]}]
+                  (z/append-child doc
+                                  (u/inherit-source-spans
+                                   {:type :custom :text "NODE"}
+                                   source-spans)))})
+
 ^{::clerk/visibility {:code :hide :result :hide}}
 (comment
   ;;    Tokenizer :: {:tokenizer-fn :: TokenizerFn,

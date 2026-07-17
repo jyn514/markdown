@@ -11,6 +11,11 @@
   "Normalizes a map of regex and handler into a Tokenizer"
   u/normalize-tokenizer)
 
+(def inherit-source-spans
+  "Associates parser-owned `source-spans` with a derived node, marking every segment `:inherited? true`.
+  Advanced tokenizer `:doc-handler` implementations should apply this to every node they create. Nil or empty spans leave `node` unchanged."
+  u/inherit-source-spans)
+
 (def hashtag-tokenizer u/hashtag-tokenizer)
 
 (def internal-link-tokenizer u/internal-link-tokenizer)

@@ -52,6 +52,7 @@
          (public-vars 'nextjournal.markdown.transform)))
   (is (= '#{normalize-tokenizer
             internal-link-tokenizer
+            inherit-source-spans
             tokenize-text-node
             text-node
             insert-sidenote-containers

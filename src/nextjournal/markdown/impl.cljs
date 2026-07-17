@@ -215,7 +215,7 @@ _this #should be a tag_, but this [_actually #foo shouldnt_](/bar/) is not."
        (parse (update-in empty-doc [:opts :text-tokenizers] conj (u/normalize-tokenizer u/hashtag-tokenizer)))))
 
 (defmethod apply-token "text" [ctx ^js token]
-  (u/handle-text-token ctx (.-content token)))
+  (u/handle-text-token ctx (text-node (.-content token))))
 
 (comment
   (def mustache (u/normalize-tokenizer {:regex #"\{\{([^\{]+)\}\}" :handler (fn [m] {:type :eval :text (m 1)})}))
@@ -277,6 +277,9 @@ _this #should be a tag_, but this [_actually #foo shouldnt_](/bar/) is not."
 (defn parse
   ([markdown] (parse u/empty-doc markdown))
   ([ctx-in markdown]
+   (when (get-in ctx-in [:opts :source-spans?])
+     (throw (ex-info "Parser-owned source spans are supported only by the JVM parser."
+                     {:option :source-spans? :platform :cljs})))
    (if (not (u/doc? ctx-in))
      (recur (merge ctx-in (update u/empty-doc :opts merge (:opts ctx-in))) markdown)
      (let [{:as ctx-out :keys [doc title toc footnotes] ::keys [label->footnote-ref]}

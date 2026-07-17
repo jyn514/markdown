@@ -32,8 +32,8 @@
                                 HardLineBreak
                                 HtmlInline
                                 Image
-                                HtmlBlock)
-           (org.commonmark.parser Parser)))
+                                HtmlBlock SourceSpan)
+           (org.commonmark.parser Parser IncludeSourceSpans Parser$Builder)))
 
 (set! *warn-on-reflection* true)
 
@@ -44,9 +44,10 @@
 (defn parser
   ([] (parser nil))
   (^Parser [ctx]
-   (.. Parser
-       builder
-       (extensions (cond-> [(extensions/create ctx)
+   (let [^Parser$Builder builder
+         (.. Parser
+             builder
+             (extensions (cond-> [(extensions/create ctx)
                             (AutolinkExtension/create)
                             (TaskListItemsExtension/create)
                             (TablesExtension/create)
@@ -54,8 +55,31 @@
                      (not (:disable-footnotes (:opts ctx)))
                      (conj (.. (FootnotesExtension/builder)
                                (inlineFootnotes true)
-                               (build)))))
-       build)))
+                               (build))))))]
+     (when (get-in ctx [:opts :source-spans?])
+       (.includeSourceSpans builder IncludeSourceSpans/BLOCKS_AND_INLINES))
+     (.build builder))))
+
+(defn- source-span->data [^SourceSpan span]
+  {:line (.getLineIndex span)
+   :column (.getColumnIndex span)
+   :index (.getInputIndex span)
+   :length (.getLength span)})
+
+(defn- node-source-spans [^Node node]
+  (not-empty (mapv source-span->data (.getSourceSpans node))))
+
+(defn- project [ctx ^Node owner data]
+  (if-let [spans (when (get-in ctx [:opts :source-spans?])
+                   (node-source-spans owner))]
+    (assoc data :source-spans spans)
+    data))
+
+(defn- project-with-literal [ctx ^Node owner data]
+  (let [data' (project ctx owner data)]
+    (update data' :content
+            (fn [content]
+              (mapv #(u/inherit-source-spans % (:source-spans data')) content)))))
 
 ;; helpers / ctx
 (def ^:dynamic *in-tight-list?* false)
@@ -81,87 +105,87 @@
 (defmethod open-node Document [ctx _node] ctx)
 (defmethod close-node Document [ctx _node] ctx)
 
-(defmethod open-node Paragraph [ctx _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type (paragraph-type)}))))
+(defmethod open-node Paragraph [ctx node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type (paragraph-type)})))))
 
-(defmethod open-node BlockQuote [ctx _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :blockquote}))))
+(defmethod open-node BlockQuote [ctx node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :blockquote})))))
 
 (defmethod open-node Heading [ctx ^Heading node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :heading
-                                                         :heading-level (.getLevel node)}))))
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :heading
+                                                                           :heading-level (.getLevel node)})))))
 
 (defmethod close-node Heading [ctx ^Heading _node]
   (u/handle-close-heading ctx))
 
 (defmethod open-node HtmlInline [ctx ^HtmlInline node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :html-inline
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project-with-literal ctx node {:type :html-inline
                                                          :content [{:type :text
-                                                                    :text (.getLiteral node)}]}))))
+                                                                    :text (.getLiteral node)}]})))))
 
 (defmethod open-node HtmlBlock [ctx ^HtmlBlock node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :html-block
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project-with-literal ctx node {:type :html-block
                                                          :content [{:type :text
-                                                                    :text (.getLiteral node)}]}))))
+                                                                    :text (.getLiteral node)}]})))))
 
-(defmethod open-node BulletList [ctx ^ListBlock _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :bullet-list :content [] #_#_:tight? (.isTight node)}))))
+(defmethod open-node BulletList [ctx ^ListBlock node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :bullet-list :content []})))))
 
 (defmethod open-node OrderedList [ctx ^OrderedList node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :numbered-list
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :numbered-list
                                                          :content []
-                                                         :attrs {:start (.getStartNumber node)}}))))
+                                                         :attrs {:start (.getStartNumber node)}})))))
 
-(defmethod open-node ListItem [ctx _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :list-item :content []}))))
+(defmethod open-node ListItem [ctx node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :list-item :content []})))))
 
-(defmethod open-node Emphasis [ctx _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :em :content []}))))
+(defmethod open-node Emphasis [ctx node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :em :content []})))))
 
-(defmethod open-node StrongEmphasis [ctx _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :strong :content []}))))
+(defmethod open-node StrongEmphasis [ctx node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :strong :content []})))))
 
 (defmethod open-node Code [ctx ^Code node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :monospace
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project-with-literal ctx node {:type :monospace
                                                          :content [{:type :text
-                                                                    :text (.getLiteral node)}]}))))
+                                                                    :text (.getLiteral node)}]})))))
 
-(defmethod open-node Strikethrough [ctx _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :strikethrough :content []}))))
+(defmethod open-node Strikethrough [ctx node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :strikethrough :content []})))))
 
 (defmethod open-node Link [ctx ^Link node]
   (u/update-current-loc ctx (fn [loc]
-                              (u/zopen-node loc {:type :link
+                              (u/zopen-node loc (project ctx node {:type :link
                                                  :attrs (cond-> {:href (.getDestination node)}
                                                           (.getTitle node)
-                                                          (assoc :title (.getTitle node)))}))))
+                                                          (assoc :title (.getTitle node)))})))))
 
 (defmethod open-node IndentedCodeBlock [ctx ^IndentedCodeBlock node]
   (u/update-current-loc ctx (fn [loc]
-                              (u/zopen-node loc {:type :code
+                              (u/zopen-node loc (project-with-literal ctx node {:type :code
                                                  :content [{:type :text
-                                                            :text (.getLiteral node)}]}))))
+                                                            :text (.getLiteral node)}]})))))
 
 (defmethod open-node FencedCodeBlock [ctx ^FencedCodeBlock node]
   (u/update-current-loc ctx (fn [loc]
-                              (u/zopen-node loc (merge {:type :code
+                              (u/zopen-node loc (project-with-literal ctx node (merge {:type :code
                                                         :info (.getInfo node)
                                                         :content [{:type :text
                                                                    :text (.getLiteral node)}]}
-                                                       (u/parse-fence-info (.getInfo node)))))))
+                                                       (u/parse-fence-info (.getInfo node))))))))
 
 (defmethod open-node Image [ctx ^Image node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :image
-                                                         :attrs {:src (.getDestination node) :title (.getTitle node)}}))))
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :image
+                                                                           :attrs {:src (.getDestination node) :title (.getTitle node)}})))))
 
-(defmethod open-node TableBlock [ctx ^TableBlock _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :table}))))
-(defmethod open-node TableHead [ctx ^TableHead _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :table-head}))))
-(defmethod open-node TableBody [ctx ^TableBody _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :table-body}))))
-(defmethod open-node TableRow [ctx ^TableRow _node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc {:type :table-row}))))
+(defmethod open-node TableBlock [ctx ^TableBlock node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :table})))))
+(defmethod open-node TableHead [ctx ^TableHead node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :table-head})))))
+(defmethod open-node TableBody [ctx ^TableBody node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :table-body})))))
+(defmethod open-node TableRow [ctx ^TableRow node]
+  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :table-row})))))
 
 (defn alignment->keyword [enum]
   (condp = enum
@@ -172,37 +196,40 @@
 (defmethod open-node TableCell [ctx ^TableCell node]
   (u/update-current-loc ctx (fn [loc]
                               (let [alignment (some-> (.getAlignment node) alignment->keyword)]
-                                (u/zopen-node loc (cond-> {:type (if (.isHeader node) :table-header :table-data)
+                                (u/zopen-node loc (project ctx node (cond-> {:type (if (.isHeader node) :table-header :table-data)
                                                            :content []}
                                                     alignment
-                                                    (assoc :alignment alignment)))))))
+                                                    (assoc :alignment alignment))))))))
 
 (defmethod open-node FootnoteDefinition [ctx ^FootnoteDefinition node]
   (-> ctx
       (assoc ::root :footnotes)
       (u/update-current-loc (fn [loc]
                               (-> loc
-                                  (z/append-child {:type :footnote
-                                                   :label (.getLabel node)
-                                                   :content []}) z/down z/rightmost)))))
+                                  (z/append-child (project ctx node {:type :footnote
+                                                                     :label (.getLabel node)
+                                                                     :content []}))
+                                  z/down
+                                  z/rightmost)))))
 
 (defmethod close-node FootnoteDefinition [ctx ^FootnoteDefinition _node]
   (-> ctx (u/update-current-loc z/up) (assoc ::root :doc)))
 
-(defmethod open-node InlineFootnote [{:as ctx ::keys [label->footnote-ref]} ^InlineFootnote _node]
+(defmethod open-node InlineFootnote [{:as ctx ::keys [label->footnote-ref]} ^InlineFootnote node]
   (let [label (str "inline-note-" (count label->footnote-ref))
-        footnote-ref {:type :footnote-ref
-                      :inline? true
-                      :ref (count label->footnote-ref)
-                      :label label}]
+        spans (when (get-in ctx [:opts :source-spans?]) (node-source-spans node))
+        footnote-ref (u/inherit-source-spans {:type :footnote-ref
+                                              :inline? true
+                                              :ref (count label->footnote-ref)
+                                              :label label} spans)]
     (-> ctx
         (u/update-current-loc z/append-child footnote-ref)
         (update ::label->footnote-ref assoc label footnote-ref)
         (assoc ::root :footnotes)
         (u/update-current-loc (fn [loc]
                                 (-> loc
-                                    (u/zopen-node {:type :footnote :inline? true :label label :content []})
-                                    (u/zopen-node {:type :paragraph :content []})))))))
+                                    (u/zopen-node (project ctx node {:type :footnote :inline? true :label label :content []}))
+                                    (u/zopen-node (u/inherit-source-spans {:type :paragraph :content []} spans))))))))
 
 (defmethod close-node InlineFootnote [ctx ^FootnoteDefinition _node]
   (-> ctx (u/update-current-loc (comp z/up z/up)) (assoc ::root :doc)))
@@ -235,22 +262,25 @@
                    ;; leaf nodes
                    LinkReferenceDefinition :ignore
                    ;;Text (swap! !ctx u/update-current z/append-child {:type :text :text (.getLiteral ^Text node)})
-                   Text (swap! !ctx u/handle-text-token (.getLiteral ^Text node))
-                   ThematicBreak (swap! !ctx u/update-current-loc z/append-child {:type :ruler})
-                   SoftLineBreak (swap! !ctx u/update-current-loc z/append-child {:type :softbreak})
-                   HardLineBreak (swap! !ctx u/update-current-loc z/append-child {:type :hardbreak})
+                   Text (swap! !ctx u/handle-text-token
+                               (project @!ctx node {:type :text :text (.getLiteral ^Text node)}))
+                   ThematicBreak (swap! !ctx u/update-current-loc z/append-child (project @!ctx node {:type :ruler}))
+                   SoftLineBreak (swap! !ctx u/update-current-loc z/append-child (project @!ctx node {:type :softbreak}))
+                   HardLineBreak (swap! !ctx u/update-current-loc z/append-child (project @!ctx node {:type :hardbreak}))
                    TaskListItemMarker (swap! !ctx u/update-current-loc handle-todo-list node)
                    nextjournal.markdown.impl.types.CustomNode
                    (case (t/nodeType node)
-                     :block-formula (swap! !ctx u/update-current-loc z/append-child {:type :block-formula :text (t/getLiteral node)})
-                     :inline-formula (swap! !ctx u/update-current-loc z/append-child {:type :formula :text (t/getLiteral node)})
-                     :toc (swap! !ctx u/update-current-loc z/append-child {:type :toc}))
+                     :block-formula (swap! !ctx u/update-current-loc z/append-child (project @!ctx node {:type :block-formula :text (t/getLiteral node)}))
+                     :inline-formula (swap! !ctx u/update-current-loc z/append-child (project @!ctx node {:type :formula :text (t/getLiteral node)}))
+                     :toc (swap! !ctx u/update-current-loc z/append-child (project @!ctx node {:type :toc})))
                    FootnoteReference (swap! !ctx (fn [{:as ctx ::keys [label->footnote-ref]}]
                                                    (let [label (.getLabel ^FootnoteReference node)
-                                                         footnote-ref (or (get label->footnote-ref label)
-                                                                          {:type :footnote-ref
-                                                                           :ref (count label->footnote-ref)
-                                                                           :label label})]
+                                                         stored (get label->footnote-ref label)
+                                                         footnote-ref (project ctx node
+                                                                               (cond-> {:type :footnote-ref
+                                                                                        :ref (or (:ref stored) (count label->footnote-ref))
+                                                                                        :label label}
+                                                                                 (:inline? stored) (assoc :inline? true)))]
                                                      (-> ctx
                                                          (u/update-current-loc z/append-child footnote-ref)
                                                          (update ::label->footnote-ref assoc label footnote-ref)))))

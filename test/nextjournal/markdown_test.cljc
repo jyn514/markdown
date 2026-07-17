@@ -1,6 +1,7 @@
 (ns nextjournal.markdown-test
   (:require [clojure.test :as t :refer [deftest testing is]]
             #?(:clj [hiccup2.core :as hiccup])
+            #?(:clj [clojure.zip :as z])
             [matcher-combinators.ansi-color]
             [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
@@ -1140,6 +1141,146 @@ link</a>")))))))
   (is (nil? (-> (md/parse* {:opts {:text->id+emoji-fn nil}}
                            "# 🎱 Hello 😀")
                 :content first :emoji))))
+
+(deftest source-spans-test
+  (testing "source spans are opt-in"
+    (is (not-any? :source-spans
+                  (tree-seq (comp seq :content) :content
+                            (md/parse "# Head\n\nparagraph")))))
+  #?(:clj
+     (testing "direct spans preserve CommonMark's line-local segments"
+       (let [doc (md/parse {:source-spans? true} "# Head\n\n> alpha\n> beta")
+             heading (first (:content doc))
+             blockquote (second (:content doc))
+             paragraph (-> blockquote :content first)]
+         (is (= [{:line 0 :column 0 :index 0 :length 6}]
+                (:source-spans heading)))
+         (is (= [{:line 0 :column 2 :index 2 :length 4}]
+                (-> heading :content first :source-spans)))
+         (is (= [{:line 2 :column 0 :index 8 :length 7}
+                 {:line 3 :column 0 :index 16 :length 6}]
+                (:source-spans blockquote)))
+         (is (= [{:line 2 :column 2 :index 10 :length 5}
+                 {:line 3 :column 2 :index 18 :length 4}]
+                (:source-spans paragraph)))))
+     :cljs
+     (testing "source spans are rejected explicitly"
+       (try
+         (md/parse {:source-spans? true} "text")
+         (is false "expected unsupported-platform exception")
+         (catch ExceptionInfo e
+           (is (= {:option :source-spans? :platform :cljs} (ex-data e))))))))
+
+#?(:clj
+   (deftest inherited-source-spans-test
+     (let [doc (md/parse {:source-spans? true
+                          :text-tokenizers [u/internal-link-tokenizer]}
+                         "before [[target]] after")
+           nodes (-> doc :content first :content)
+           inherited [{:line 0 :column 0 :index 0 :length 23 :inherited? true}]]
+       (is (= [:text :internal-link :text] (mapv :type nodes)))
+       (is (= [inherited inherited inherited] (mapv :source-spans nodes))))
+     (is (= {:type :custom
+             :source-spans [{:line 0 :column 1 :index 1 :length 2 :inherited? true}]}
+            (u/inherit-source-spans
+             {:type :custom}
+             [{:line 0 :column 1 :index 1 :length 2}])))))
+
+#?(:clj
+   (deftest source-span-ownership-test
+     (testing "inline containers own their delimiters and repeated text owns its use site"
+       (let [nodes (-> (md/parse {:source-spans? true} "a *em* a") :content first :content)]
+         (is (= [[{:line 0 :column 0 :index 0 :length 2}]
+                 [{:line 0 :column 2 :index 2 :length 4}]
+                 [{:line 0 :column 6 :index 6 :length 2}]]
+                (mapv :source-spans nodes)))
+         (is (= [{:line 0 :column 3 :index 3 :length 2}]
+                (-> nodes second :content first :source-spans)))))
+     (testing "links and images expose their complete use-site syntax"
+       (let [[link _ image] (-> (md/parse {:source-spans? true} "[a](url) ![b](img)")
+                                :content first :content)]
+         (is (= [{:line 0 :column 0 :index 0 :length 8}] (:source-spans link)))
+         (is (= [{:line 0 :column 9 :index 9 :length 9}] (:source-spans image)))))
+     (testing "CRLF code units remain gaps between line-local segments"
+       (is (= [{:line 0 :column 0 :index 0 :length 1}
+               {:line 1 :column 0 :index 3 :length 1}]
+              (-> (md/parse {:source-spans? true} "a\r\nb") :content first :source-spans))))
+     (testing "indexes and lengths are UTF-16 units even around non-BMP text"
+       (let [[text em] (-> (md/parse {:source-spans? true} "😀 *x*") :content first :content)]
+         (is (= [{:line 0 :column 0 :index 0 :length 3}] (:source-spans text)))
+         (is (= [{:line 0 :column 3 :index 3 :length 3}] (:source-spans em)))
+         (is (= [{:line 0 :column 4 :index 4 :length 1}]
+                (-> em :content first :source-spans)))))
+     (testing "decoded escapes and entities retain authored ownership"
+       (let [text (-> (md/parse {:source-spans? true} "\\* &amp;") :content first :content first)]
+         (is (= "* &" (:text text)))
+         (is (= [{:line 0 :column 0 :index 0 :length 8}] (:source-spans text)))))
+     (testing "multiline links do not claim continuation indentation"
+       (is (= [{:line 1 :column 2 :index 4 :length 4}
+               {:line 2 :column 4 :index 13 :length 4}]
+              (-> (md/parse {:source-spans? true} "a\n  [b](\n    url)")
+                  :content first :content (nth 2) :source-spans))))
+     (testing "fenced code preserves fence and body segments in order"
+       (let [code (-> (md/parse {:source-spans? true} "```clj\na\nb\n```") :content first)
+             spans [{:line 0 :column 0 :index 0 :length 6}
+                    {:line 1 :column 0 :index 7 :length 1}
+                    {:line 2 :column 0 :index 9 :length 1}
+                    {:line 3 :column 0 :index 11 :length 3}]]
+         (is (= spans (:source-spans code)))
+         (is (= (mapv #(assoc % :inherited? true) spans)
+                (-> code :content first :source-spans)))))
+     (testing "custom formula nodes own their delimiters and discontinuous blocks"
+       (let [[inline block] (-> (md/parse {:source-spans? true} "$x$\n\n$$\ny\n$$") :content)]
+         (is (= [{:line 0 :column 0 :index 0 :length 3}]
+                (-> inline :content first :source-spans)))
+         (is (= [{:line 2 :column 0 :index 5 :length 2}
+                 {:line 3 :column 0 :index 8 :length 1}
+                 {:line 4 :column 0 :index 10 :length 2}]
+                (:source-spans block)))))
+     (testing "synthetic literal children inherit the owner's complete spans"
+       (let [html (-> (md/parse {:source-spans? true} "<b>x") :content first :content first)]
+         (is (= [{:line 0 :column 0 :index 0 :length 3}] (:source-spans html)))
+         (is (= [{:line 0 :column 0 :index 0 :length 3 :inherited? true}]
+                (-> html :content first :source-spans)))))
+     (testing "derived TOC entries and copied descendants are inherited"
+       (let [toc-entry (-> (md/parse {:source-spans? true} "# Head") :toc :children first)]
+         (is (every? :inherited? (:source-spans toc-entry)))
+         (is (every? :inherited? (-> toc-entry :content first :source-spans)))))))
+
+#?(:clj
+   (deftest source-span-doc-handler-test
+     (let [seen (atom nil)
+           tokenizer {:regex #"X"
+                      :doc-handler (fn [loc {:keys [source-spans] :as descriptor}]
+                                     (reset! seen descriptor)
+                                     (z/append-child loc
+                                                     (u/inherit-source-spans
+                                                      {:type :custom :text "X"}
+                                                      source-spans)))}
+           node (-> (md/parse {:source-spans? true :text-tokenizers [tokenizer]} "X")
+                    :content first :content first)]
+       (is (= [{:line 0 :column 0 :index 0 :length 1 :inherited? true}]
+              (:source-spans @seen)))
+       (is (= (:source-spans @seen) (:source-spans node)))
+       (is (= [:match :source-spans :start :end :text]
+              (filterv #(contains? @seen %) [:match :source-spans :start :end :text]))))))
+
+#?(:clj
+   (deftest source-spans-parse-star-test
+     (let [once (md/parse* {:opts {:source-spans? true}} "one")]
+       (is (seq (-> once :content first :source-spans)))
+       (try
+         (md/parse* once "two")
+         (is false "expected accumulation exception")
+         (catch clojure.lang.ExceptionInfo e
+           (is (= {:option :source-spans? :operation :accumulate} (ex-data e))))))
+     (let [doc (-> (md/parse* "first")
+                   (assoc-in [:opts :source-spans?] true)
+                   (md/parse* "second"))]
+       (is (nil? (-> doc :content first :source-spans)))
+       (is (seq (-> doc :content second :source-spans))))
+     (is (not (contains? (md/parse {:source-spans? true} "one")
+                        :nextjournal.markdown/source-spans-input?)))))
 
 ;; Hello <a href=\"dude\">*Dude*</a>
 

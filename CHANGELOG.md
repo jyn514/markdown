@@ -6,6 +6,8 @@
 
 ...
 
+- Add opt-in JVM parser-owned source spans with exact CommonMark segments and conservative inherited provenance. Text tokenizer outputs deliberately inherit the complete owning text-node span.
+
 ## 0.7.225
 
 - Add option `:disable-footnotes true` to disable parsing footnotes [#67](https://github.com/nextjournal/markdown/issues/67)

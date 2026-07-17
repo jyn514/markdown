@@ -9,20 +9,33 @@
   "Empty document to be used with `parse*`"
   u/empty-doc)
 
+(def ^:private source-spans-input-key ::source-spans-input?)
+
 (defn parse*
   "Turns a markdown string into an AST of nested clojure data.
   Allows to parse multiple strings into the same document
   e.g. `(-> empty-doc (parse* text-1) (parse* text-2))`.
-  Supports same options as `parse` via `:opts` map in `ctx`."
+  Supports same options as `parse` via `:opts` map in `ctx`. At most one accumulated input may enable
+  `:source-spans?`, because each input has its own zero-based coordinate space."
   ([markdown-text] (parse* {} markdown-text))
   ([ctx markdown-text]
-   (impl/parse ctx markdown-text)))
+   (let [enabled? (get-in ctx [:opts :source-spans?])]
+     (when (and enabled? (get ctx source-spans-input-key))
+       (throw (ex-info "A document can accumulate only one span-enabled input."
+                       {:option :source-spans? :operation :accumulate})))
+     (cond-> (impl/parse ctx markdown-text)
+       enabled? (assoc source-spans-input-key true)))))
 
 (defn parse
   "Turns the given `markdown-string` into an AST of nested clojure data.
 
   Accepted `opts`:
     - `:text-tokenizers`: customize parsing of text in leaf nodes (see https://nextjournal.github.io/markdown/notebooks/parsing_extensibility).
+    - `:source-spans?`: on the JVM, attach CommonMark parser-owned `:source-spans` to nodes. Each ordered, line-local segment is
+      `{:line line :column column :index utf-16-index :length utf-16-length}` with zero-based coordinates. Direct spans cover exact
+      authored syntax; spans copied to synthetic or tokenizer-derived nodes add `:inherited? true` and conservatively cover their owner.
+      Link and image spans cover their complete use-site syntax, not only their destination. ClojureScript rejects this option because
+      its parser cannot provide equivalent inline positions.
     - `:disable-inline-formulas`: turn off parsing of $-delimited inline formulas.
     - `:disable-footnotes`: turn off parsing of footnotes."
   ([markdown-string] (parse {} markdown-string))
@@ -33,7 +46,8 @@
                ::impl/id->index
                ::impl/label->footnote-ref
                ::impl/path
-               ::impl/root))))
+               ::impl/root
+               source-spans-input-key))))
 
 ;; Transform
 

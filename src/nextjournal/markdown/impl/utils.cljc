@@ -77,6 +77,15 @@
 (defn formula [text] {:type :formula :text text})
 (defn block-formula [text] {:type :block-formula :text text})
 
+(defn inherit-source-spans [node source-spans]
+  (cond-> node
+    (seq source-spans)
+    (assoc :source-spans (mapv #(assoc % :inherited? true) source-spans))))
+
+(defn- inherit-subtree-source-spans [node]
+  (cond-> (inherit-source-spans node (:source-spans node))
+    (:content node) (update :content #(mapv inherit-subtree-source-spans %))))
+
 (defn node
   [type content attrs top-level]
   (cond-> {:type type :content content}
@@ -156,7 +165,10 @@
                      :children))))))
 
 (defn add-to-toc [doc {:as h :keys [heading-level]}]
-  (cond-> doc (pos-int? heading-level) (update :toc into-toc (assoc h :type :toc))))
+  (cond-> doc
+    (pos-int? heading-level)
+    (update :toc into-toc
+            (inherit-subtree-source-spans (assoc h :type :toc)))))
 
 (defn set-title-when-missing [{:as doc :keys [title]} heading]
   (cond-> doc (nil? title) (assoc :title (md.transform/->text heading))))
@@ -237,7 +249,7 @@ end"
 ;;    TokenizerFn :: String -> [IndexedMatch]
 ;;    DocHandler :: Doc -> {:match :: Match} -> Doc
 
-(defn tokenize-text-node [{:as tkz :keys [tokenizer-fn pred doc-handler]} ctx {:as node :keys [text]}]
+(defn tokenize-text-node [{:as tkz :keys [tokenizer-fn pred doc-handler]} ctx {:as node :keys [text source-spans]}]
   ;; TokenizerFn -> HNode -> [HNode]
   (assert (and (fn? tokenizer-fn)
                (fn? doc-handler)
@@ -246,7 +258,9 @@ end"
           {:text text :tokenizer tkz})
   (let [idx-seq (when (pred (current-loc ctx)) (tokenizer-fn text))]
     (if (seq idx-seq)
-      (let [text-hnode (fn [s] (assoc (text-node s) :doc-handler z/append-child))
+      (let [inherited-spans (some->> source-spans (mapv #(assoc % :inherited? true)))
+            text-hnode (fn [s] (assoc (inherit-source-spans (text-node s) source-spans)
+                                      :doc-handler z/append-child))
             {:keys [nodes remaining-text]}
             (reduce (fn [{:as acc :keys [remaining-text]} [match start end]]
                       (-> acc
@@ -256,7 +270,8 @@ end"
                             (update :nodes conj (text-hnode (subs remaining-text end))))
                           (update :nodes conj {:doc-handler doc-handler
                                                :match match :text text
-                                               :start start :end end})))
+                                               :start start :end end
+                                               :source-spans inherited-spans})))
                     {:remaining-text text :nodes ()}
                     (reverse idx-seq))]
         (cond-> nodes
@@ -264,7 +279,7 @@ end"
           (conj (text-hnode remaining-text))))
       [node])))
 
-(defn handle-text-token [{:as ctx :keys [opts]} text]
+(defn handle-text-token [{:as ctx :keys [opts]} {:as text-node :keys [text]}]
   (reduce (fn [ctx {:as node :keys [doc-handler]}] (update-current-loc ctx doc-handler (dissoc node :doc-handler)))
           ctx
           (reduce (fn [nodes tokenizer]
@@ -273,7 +288,7 @@ end"
                             nodes))
                   (cond-> []
                     (not (empty? text))
-                    (conj {:type :text :text text :doc-handler z/append-child}))
+                    (conj (assoc text-node :doc-handler z/append-child)))
                   (:text-tokenizers opts))))
 
 ;; clj
@@ -285,7 +300,9 @@ end"
   [{:as tokenizer :keys [doc-handler pred handler regex tokenizer-fn]}]
   (assert (and (or doc-handler handler) (or regex tokenizer-fn)))
   (cond-> tokenizer
-    (not doc-handler) (assoc :doc-handler (fn [doc {:keys [match]}] (z/append-child doc (handler match))))
+    (not doc-handler) (assoc :doc-handler
+                             (fn [doc {:keys [match source-spans]}]
+                               (z/append-child doc (inherit-source-spans (handler match) source-spans))))
     (not tokenizer-fn) (assoc :tokenizer-fn (partial re-idx-seq regex))
     (not pred) (assoc :pred (constantly true))))
 
@@ -406,4 +423,3 @@ end"
             (recur (z/right loc) parent))
           :else
           (recur (z/right loc) parent))))))
-
