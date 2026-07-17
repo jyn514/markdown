@@ -15,8 +15,8 @@
   "Turns a markdown string into an AST of nested clojure data.
   Allows to parse multiple strings into the same document
   e.g. `(-> empty-doc (parse* text-1) (parse* text-2))`.
-  Supports same options as `parse` via `:opts` map in `ctx`. At most one accumulated input may enable
-  `:source-spans?`, because each input has its own zero-based coordinate space."
+  Supports same options as `parse` via `:opts` map in `ctx`, including JVM-only `:link-definitions?`.
+  At most one accumulated input may enable `:source-spans?`, because each input has its own zero-based coordinate space."
   ([markdown-text] (parse* {} markdown-text))
   ([ctx markdown-text]
    (let [enabled? (get-in ctx [:opts :source-spans?])]
@@ -36,6 +36,7 @@
       authored syntax; spans copied to synthetic or tokenizer-derived nodes add `:inherited? true` and conservatively cover their owner.
       Link and image spans cover their complete use-site syntax, not only their destination. ClojureScript rejects this option because
       its parser cannot provide equivalent inline positions.
+    - `:link-definitions?`: on the JVM, preserve reference definitions as `:link-definition` AST nodes. ClojureScript rejects true.
     - `:disable-inline-formulas`: turn off parsing of $-delimited inline formulas.
     - `:disable-footnotes`: turn off parsing of footnotes."
   ([markdown-string] (parse {} markdown-string))

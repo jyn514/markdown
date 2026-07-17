@@ -277,6 +277,9 @@ _this #should be a tag_, but this [_actually #foo shouldnt_](/bar/) is not."
 (defn parse
   ([markdown] (parse u/empty-doc markdown))
   ([ctx-in markdown]
+   (when (true? (get-in ctx-in [:opts :link-definitions?]))
+     (throw (ex-info "Link definition nodes are supported only by the JVM parser."
+                     {:option :link-definitions? :platform :cljs})))
    (when (get-in ctx-in [:opts :source-spans?])
      (throw (ex-info "Parser-owned source spans are supported only by the JVM parser."
                      {:option :source-spans? :platform :cljs})))

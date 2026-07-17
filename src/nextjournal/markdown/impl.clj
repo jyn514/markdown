@@ -10,6 +10,7 @@
            (org.commonmark.ext.gfm.strikethrough Strikethrough StrikethroughExtension)
            (org.commonmark.ext.gfm.tables TableBlock TableBody TableRow TableHead TableCell TablesExtension TableCell$Alignment)
            (org.commonmark.ext.task.list.items TaskListItemsExtension TaskListItemMarker)
+           (org.commonmark.internal.util Escaping)
            (org.commonmark.node Node AbstractVisitor
                                 Document
                                 BlockQuote
@@ -260,7 +261,16 @@
                (visit [^Node node]
                  (condp instance? node
                    ;; leaf nodes
-                   LinkReferenceDefinition :ignore
+                   LinkReferenceDefinition
+                   (when (get-in @!ctx [:opts :link-definitions?])
+                     (let [^LinkReferenceDefinition definition node]
+                       (swap! !ctx u/update-current-loc z/append-child
+                              (project @!ctx definition
+                                       (cond-> {:type :link-definition
+                                                :label (Escaping/normalizeLabelContent (.getLabel definition))
+                                                :attrs {:href (.getDestination definition)}}
+                                         (.getTitle definition)
+                                         (assoc-in [:attrs :title] (.getTitle definition)))))))
                    ;;Text (swap! !ctx u/update-current z/append-child {:type :text :text (.getLiteral ^Text node)})
                    Text (swap! !ctx u/handle-text-token
                                (project @!ctx node {:type :text :text (.getLiteral ^Text node)}))

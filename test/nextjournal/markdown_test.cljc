@@ -56,6 +56,39 @@ $$\\int_a^bf(t)dt$$
 [link]:/path/to/something
 ")
 
+(deftest link-definition-nodes-test
+  (testing "definitions remain absent by default and when disabled"
+    (is (empty? (:content (md/parse "[FOO]: /target"))))
+    (is (empty? (:content (md/parse {:link-definitions? false} "[FOO]: /target")))))
+  #?(:clj
+     (do
+       (testing "definitions preserve parser order, hierarchy, destinations, and optional titles"
+         (is (= [{:type :link-definition :label "FOO BAR" :attrs {:href "/one"}}
+                 {:type :link-definition :label "BAZ" :attrs {:href "/two" :title "Two"}}]
+                (:content (md/parse {:link-definitions? true}
+                                    "[  foo   bar ]: /one\n[baz]: /two \"Two\""))))
+         (is (= :link-definition
+                (-> (md/parse {:link-definitions? true}
+                              "> [quote]: /q\n\n- [item]: /i")
+                    :content first :content first :type)))
+         (is (= :link-definition
+                (-> (md/parse {:link-definitions? true}
+                              "> [quote]: /q\n\n- [item]: /i")
+                    :content second :content first :content first :type))))
+       (testing "definition source spans and silent rendering"
+         (let [definition (-> (md/parse {:link-definitions? true :source-spans? true}
+                                        "[foo]: /target") :content first)]
+           (is (= [{:line 0 :column 0 :index 0 :length 14}] (:source-spans definition)))
+           (is (nil? (md/->hiccup definition))))))
+     :cljs
+     (testing "ClojureScript rejects only enabled definition preservation"
+       (is (map? (md/parse {:link-definitions? false} "[foo]: /target")))
+       (try
+         (md/parse {:link-definitions? true} "[foo]: /target")
+         (is false "expected link-definitions rejection")
+         (catch cljs.core/ExceptionInfo e
+           (is (= {:option :link-definitions? :platform :cljs} (ex-data e))))))))
+
 (deftest autolinks
   (is (match? {:type :doc
                :content [{:type :paragraph
