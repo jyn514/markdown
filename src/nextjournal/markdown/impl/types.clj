@@ -1,5 +1,5 @@
 (ns nextjournal.markdown.impl.types
-  (:import [nextjournal.markdown.impl.types CustomNode ReferenceLink]))
+  (:import [nextjournal.markdown.impl.types CustomNode ReferenceImage ReferenceLink]))
 
 ;; See also
 ;; https://github.com/noties/Markwon/blob/master/markwon-ext-latex/src/main/java/io/noties/markwon/ext/latex/JLatexMathBlockParser.java
@@ -40,6 +40,12 @@
 
 (defn referenceLabel [^ReferenceLink link]
   (.getReferenceLabel link))
+
+(defn ->ReferenceImage [destination title reference-label]
+  (ReferenceImage. destination title reference-label))
+
+(defn imageReferenceLabel [^ReferenceImage image]
+  (.getReferenceLabel image))
 
 (comment
   (def i (->InlineFormula "1+1"))

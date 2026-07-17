@@ -98,7 +98,7 @@ $$\\int_a^bf(t)dt$$
              links (filterv #(= :link (:type %)) nodes)]
          (is (= ["FOO BAR" "COLLAPSED" "SHORTCUT"] (mapv :reference-label links)))
          (is (= ["/one" "/two" "/three"] (mapv #(get-in % [:attrs :href]) links)))))
-     (testing "ordinary link kinds, images, and unresolved references remain unannotated"
+     (testing "ordinary links and unresolved references remain unannotated"
        (let [doc (md/parse {:link-definitions? true}
                            "[inline](/same) <https://example.com> ![image][ref] [missing]\n\n[ref]: /same")
              paragraph (-> doc :content first :content)
@@ -106,8 +106,21 @@ $$\\int_a^bf(t)dt$$
              image (first (filter #(= :image (:type %)) paragraph))]
          (is (= 2 (count links)))
          (is (every? #(not (contains? % :reference-label)) links))
-         (is (not (contains? image :reference-label)))
+         (is (= "REF" (:reference-label image)))
          (is (= " [missing]" (:text (last paragraph))))))
+     (testing "full, collapsed, and shortcut reference images carry canonical labels"
+       (let [images (->> (:content (md/parse {:link-definitions? true}
+                                             "![full][  foo bar ] ![collapsed][] ![shortcut]\n\n[foo bar]: /one\n[collapsed]: /two\n[shortcut]: /three"))
+                         first :content
+                         (filterv #(= :image (:type %))))]
+         (is (= ["FOO BAR" "COLLAPSED" "SHORTCUT"] (mapv :reference-label images)))
+         (is (= ["/one" "/two" "/three"] (mapv #(get-in % [:attrs :src]) images)))))
+     (testing "inline and unresolved images remain unannotated"
+       (let [nodes (-> (md/parse {:link-definitions? true}
+                                 "![inline](/target) ![missing][nope]")
+                       :content first :content)]
+         (is (not (contains? (first nodes) :reference-label)))
+         (is (= " ![missing][nope]" (:text (last nodes))))))
      (testing "the default AST remains unchanged"
        (is (not (contains? (-> (md/parse "[use][ref]\n\n[ref]: /target")
                                :content first :content first)
@@ -126,6 +139,13 @@ $$\\int_a^bf(t)dt$$
                 (-> link :content first :source-spans)))
          (is (= [{:line 2 :column 0 :index 12 :length 14}]
                 (:source-spans definition)))))
+     (testing "reference images retain their complete use-site spans"
+       (let [image (-> (md/parse {:link-definitions? true :source-spans? true}
+                                 "![alt][ref]\n\n[ref]: /target")
+                       :content first :content first)]
+         (is (= "REF" (:reference-label image)))
+         (is (= [{:line 0 :column 0 :index 0 :length 11}]
+                (:source-spans image)))))
      (testing "parse* retains definitions without resolving references across inputs"
        (let [doc (-> (md/parse* {:opts {:link-definitions? true}} "[first]: /target")
                      (md/parse* "[use][first]"))]

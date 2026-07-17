@@ -42,20 +42,26 @@
 (defn- reference-link-processor []
   (reify LinkProcessor
     (^LinkResult process [_ ^LinkInfo info ^Scanner scanner ^InlineParserContext inline-context]
-      (let [marker (.marker info)]
-        (if (or (.destination info)
-                (and marker (= "!" (.getLiteral ^Text marker))))
+      (let [marker (.marker info)
+            image? (and marker (= "!" (.getLiteral ^Text marker)))]
+        (if (.destination info)
           (LinkResult/none)
           (let [explicit-label (.label info)
                 label (if (seq explicit-label) explicit-label (.text info))
                 ^LinkReferenceDefinition definition
                 (.getDefinition inline-context LinkReferenceDefinition label)]
             (if definition
-              (LinkResult/wrapTextIn
-               (t/->ReferenceLink (.getDestination definition)
-                                  (.getTitle definition)
-                                  (Escaping/normalizeLabelContent (.getLabel definition)))
-               (.position scanner))
+              (let [reference-label (Escaping/normalizeLabelContent (.getLabel definition))
+                    result (LinkResult/wrapTextIn
+                            (if image?
+                              (t/->ReferenceImage (.getDestination definition)
+                                                  (.getTitle definition)
+                                                  reference-label)
+                              (t/->ReferenceLink (.getDestination definition)
+                                                 (.getTitle definition)
+                                                 reference-label))
+                            (.position scanner))]
+                (if image? (.includeMarker result) result))
               (LinkResult/none))))))))
 
 (comment
@@ -203,8 +209,15 @@
                                                        (u/parse-fence-info (.getInfo node))))))))
 
 (defmethod open-node Image [ctx ^Image node]
-  (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :image
-                                                                           :attrs {:src (.getDestination node) :title (.getTitle node)}})))))
+  (u/update-current-loc ctx
+                        (fn [loc]
+                          (u/zopen-node
+                           loc
+                           (project ctx node
+                                    (cond-> {:type :image
+                                             :attrs {:src (.getDestination node) :title (.getTitle node)}}
+                                      (instance? nextjournal.markdown.impl.types.ReferenceImage node)
+                                      (assoc :reference-label (t/imageReferenceLabel node))))))))
 
 (defmethod open-node TableBlock [ctx ^TableBlock node]
   (u/update-current-loc ctx (fn [loc] (u/zopen-node loc (project ctx node {:type :table})))))
